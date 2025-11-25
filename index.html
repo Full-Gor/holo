@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HUD Futuristic Design</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            background: #0a0e14;
+            overflow: hidden;
+            font-family: 'Segoe UI', 'Arial', sans-serif;
+            cursor: pointer;
+        }
+        
+        canvas {
+            display: block;
+        }
+        
+        #info {
+            position: fixed;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(255, 255, 255, 0.6);
+            font-size: 14px;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            pointer-events: none;
+            z-index: 100;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="hud"></canvas>
+    <div id="info">Clic = déployer • Glisser un cercle = rotation • Clic sur label = clignotement</div>
+    
+    <script>
+        const canvas = document.getElementById('hud');
+        const ctx = canvas.getContext('2d');
+        
+        let width, height, centerX, centerY;
+        let animationProgress = 0; // 0 = tous au même niveau (plat), 1 = surélevés
+        let isExpanded = false;
+        let isAnimating = false;
+        let animationSpeed = 0.02;
+        
+        // Couleurs
+        const colors = {
+            cyan: '#00d4ff',
+            cyanGlow: 'rgba(0, 212, 255, 0.5)',
+            orange: '#ff6b35',
+            orangeGlow: 'rgba(255, 107, 53, 0.5)',
+            white: '#ffffff',
+            whiteGlow: 'rgba(255, 255, 255, 0.3)',
+            gray: 'rgba(150, 170, 190, 0.6)',
+            grayDark: 'rgba(80, 100, 120, 0.4)',
+            red: '#ff3333',
+            redGlow: 'rgba(255, 50, 50, 0.8)'
+        };
+        
+        // Configuration des anneaux concentriques centraux
+        // elevationOffset = décalage vertical quand déployé (négatif = monte, positif = descend)
+        const centralRings = [
+            { radius: 220, width: 2, color: 'grayDark', type: 'solid', glow: false, elevationOffset: -180, rotation: 0, label: 'SYSTEM' },
+            { radius: 200, width: 3, color: 'cyan', type: 'solid', glow: true, glowSize: 15, elevationOffset: -150, rotation: 0, label: 'NETWORK' },
+            { radius: 180, width: 2, color: 'gray', type: 'dashed', dashLength: 12, gapLength: 6, glow: false, elevationOffset: -120, rotation: 0, label: 'DATA' },
+            { radius: 160, width: 2, color: 'orange', type: 'dotted', dotCount: 50, glow: true, glowSize: 5, elevationOffset: -90, rotation: 0, label: 'SECURITY' },
+            { radius: 140, width: 1, color: 'grayDark', type: 'ticks', tickCount: 60, tickLength: 6, elevationOffset: -60, rotation: 0, label: 'PROTOCOL' },
+            { radius: 120, width: 4, color: 'white', type: 'solid', glow: true, glowSize: 25, elevationOffset: -30, rotation: 0, label: 'CORE' },
+            { radius: 100, width: 2, color: 'orange', type: 'arc', arcStart: -0.2, arcEnd: 0.7, glow: true, glowSize: 12, elevationOffset: 0, rotation: 0, label: 'ENGINE' },
+            { radius: 80, width: 1, color: 'gray', type: 'dashed', dashLength: 8, gapLength: 4, glow: false, elevationOffset: 30, rotation: 0, label: 'MODULE' },
+            { radius: 60, width: 2, color: 'cyan', type: 'solid', glow: true, glowSize: 10, elevationOffset: 60, rotation: 0, label: 'CACHE' },
+            { radius: 40, width: 1, color: 'grayDark', type: 'ticks', tickCount: 24, tickLength: 4, elevationOffset: 90, rotation: 0, label: 'BUFFER' },
+            { radius: 25, width: 2, color: 'orange', type: 'dotted', dotCount: 16, glow: true, glowSize: 6, elevationOffset: 120, rotation: 0, label: 'KERNEL' }
+        ];
+        
+        // État des labels (pour le clignotement)
+        const labelStates = centralRings.map(() => ({
+            blinking: false,
+            blinkStart: 0
+        }));
+        
+        // Points lumineux
+        const glowPoints = [
+            { x: -400, y: -150, color: 'red', size: 4, pulseSpeed: 0.02 },
+            { x: 420, y: -180, color: 'red', size: 3, pulseSpeed: 0.025 },
+            { x: -380, y: 200, color: 'red', size: 3, pulseSpeed: 0.018 },
+            { x: 400, y: 220, color: 'red', size: 4, pulseSpeed: 0.022 }
+        ];
+        
+        // Indicateurs circulaires (droite)
+        const circularIndicators = [
+            { x: 480, y: -220, value: 0.75, label: '75', number: '65496' },
+            { x: 530, y: -220, value: 0.68, label: '68', number: '98713' },
+            { x: 580, y: -220, value: 0.21, label: '21', number: '13396' },
+            { x: 630, y: -220, value: 0.49, label: '49', number: '49513' },
+            { x: 530, y: -140, value: 0.70, label: '70' },
+            { x: 580, y: -140, value: 0.53, label: '53' },
+            { x: 630, y: -140, value: 0.64, label: '64' }
+        ];
+        
+        // Barres de données
+        const dataBars = [];
+        for (let i = 0; i < 25; i++) {
+            dataBars.push({
+                height: Math.random() * 40 + 10,
+                color: i % 3 === 0 ? 'orange' : 'gray'
+            });
+        }
+        
+        let time = 0;
+        
+        // Variables pour la rotation interactive
+        let selectedRingIndex = -1;
+        let isDragging = false;
+        let lastPointerX = 0;
+        let dragStartX = 0;
+        let hasMoved = false;
+        const dragThreshold = 5; // pixels minimum pour considérer comme un drag
+        const rotationSensitivity = 0.008;
+        
+        // Stocker les vélocités individuelles pour chaque anneau
+        const ringVelocities = centralRings.map(() => 0);
+        const rotationFriction = 0.96;
+        
+        function resize() {
+            width = window.innerWidth;
+            height = window.innerHeight;
+            canvas.width = width;
+            canvas.height = height;
+            centerX = width / 2;
+            centerY = height / 2;
+        }
+        
+        function easeInOutCubic(t) {
+            return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        }
+        
+        function drawBackground() {
+            // Dégradé de fond
+            const gradient = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, Math.max(width, height) * 0.7);
+            gradient.addColorStop(0, '#1a2030');
+            gradient.addColorStop(0.3, '#0f1520');
+            gradient.addColorStop(0.7, '#080c12');
+            gradient.addColorStop(1, '#050810');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, width, height);
+            
+            // Lueur ambiante orange en bas
+            ctx.save();
+            ctx.globalAlpha = 0.15;
+            const orangeGlow = ctx.createRadialGradient(centerX - 100, centerY + 100, 0, centerX - 100, centerY + 100, 300);
+            orangeGlow.addColorStop(0, 'rgba(255, 100, 50, 0.3)');
+            orangeGlow.addColorStop(1, 'transparent');
+            ctx.fillStyle = orangeGlow;
+            ctx.fillRect(0, 0, width, height);
+            ctx.restore();
+        }
+        
+        function drawGlow(x, y, radiusX, radiusY, color, intensity) {
+            const gradient = ctx.createRadialGradient(x, y, 0, x, y, radiusX + intensity);
+            gradient.addColorStop(0, color);
+            gradient.addColorStop(0.5, color.replace('0.5', '0.2'));
+            gradient.addColorStop(1, 'transparent');
+            ctx.fillStyle = gradient;
+            ctx.beginPath();
+            ctx.ellipse(x, y, radiusX + intensity, radiusY + intensity * 0.35, 0, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        
+        function drawEllipseRing(x, y, ring, scaleY = 0.35, rotation = 0) {
+            const radius = ring.radius;
+            const radiusY = radius * scaleY;
+            
+            const colorValue = colors[ring.color] || ring.color;
+            const glowColor = colors[ring.color + 'Glow'] || 'rgba(255, 255, 255, 0.3)';
+            
+            ctx.save();
+            ctx.translate(x, y);
+            
+            // Glow effect
+            if (ring.glow) {
+                ctx.save();
+                ctx.globalAlpha = 0.6;
+                drawGlow(0, 0, radius, radiusY, glowColor, ring.glowSize || 10);
+                ctx.restore();
+            }
+            
+            ctx.strokeStyle = colorValue;
+            ctx.lineWidth = ring.width;
+            ctx.lineCap = 'round';
+            
+            switch (ring.type) {
+                case 'solid':
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, radius, radiusY, 0, 0, Math.PI * 2);
+                    ctx.stroke();
+                    break;
+                    
+                case 'dashed':
+                    const circumference = 2 * Math.PI * radius;
+                    const dashCount = Math.floor(circumference / (ring.dashLength + ring.gapLength));
+                    for (let i = 0; i < dashCount; i++) {
+                        const startAngle = (i / dashCount) * Math.PI * 2 + rotation;
+                        const endAngle = startAngle + (ring.dashLength / circumference) * Math.PI * 2;
+                        ctx.beginPath();
+                        ctx.ellipse(0, 0, radius, radiusY, 0, startAngle, endAngle);
+                        ctx.stroke();
+                    }
+                    break;
+                    
+                case 'dotted':
+                    const dotCount = ring.dotCount || 30;
+                    for (let i = 0; i < dotCount; i++) {
+                        const angle = (i / dotCount) * Math.PI * 2 + rotation;
+                        const dx = Math.cos(angle) * radius;
+                        const dy = Math.sin(angle) * radiusY;
+                        ctx.beginPath();
+                        ctx.arc(dx, dy, ring.width, 0, Math.PI * 2);
+                        ctx.fillStyle = colorValue;
+                        ctx.fill();
+                    }
+                    break;
+                    
+                case 'ticks':
+                    const tickCount = ring.tickCount || 24;
+                    const tickLength = ring.tickLength || 5;
+                    for (let i = 0; i < tickCount; i++) {
+                        const angle = (i / tickCount) * Math.PI * 2 + rotation;
+                        const x1 = Math.cos(angle) * radius;
+                        const y1 = Math.sin(angle) * radiusY;
+                        const x2 = Math.cos(angle) * (radius - tickLength);
+                        const y2 = Math.sin(angle) * (radiusY - tickLength * scaleY);
+                        ctx.beginPath();
+                        ctx.moveTo(x1, y1);
+                        ctx.lineTo(x2, y2);
+                        ctx.stroke();
+                    }
+                    break;
+                    
+                case 'arc':
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, radius, radiusY, 0, ring.arcStart * Math.PI * 2 + rotation, ring.arcEnd * Math.PI * 2 + rotation);
+                    ctx.stroke();
+                    break;
+            }
+            
+            ctx.restore();
+        }
+        
+        function drawCentralRings() {
+            const easedProgress = easeInOutCubic(animationProgress);
+            
+            // Créer une copie avec les positions Y calculées
+            const ringsWithPositions = centralRings.map((ring, index) => ({
+                ...ring,
+                currentY: centerY + ring.elevationOffset * easedProgress,
+                originalIndex: index
+            }));
+            
+            // Trier par Y (dessiner d'abord ceux qui sont plus haut = plus loin)
+            ringsWithPositions.sort((a, b) => a.currentY - b.currentY);
+            
+            // Dessiner chaque anneau avec sa rotation individuelle
+            ringsWithPositions.forEach(ring => {
+                drawEllipseRing(centerX, ring.currentY, ring, 0.35, ring.rotation);
+                
+                // Dessiner le label si déployé
+                if (easedProgress > 0.1) {
+                    drawRingLabel(ring, easedProgress);
+                }
+            });
+        }
+        
+        function drawRingLabel(ring, progress) {
+            const labelState = labelStates[ring.originalIndex];
+            
+            // Position du label sur l'ellipse (suit la rotation)
+            const labelAngle = ring.rotation + Math.PI * 0.15; // Position à droite
+            const ellipseX = Math.cos(labelAngle) * ring.radius;
+            const ellipseY = Math.sin(labelAngle) * (ring.radius * 0.35);
+            
+            const startX = centerX + ellipseX;
+            const startY = ring.currentY + ellipseY;
+            
+            // Direction du trait (vers l'extérieur)
+            const dirX = ellipseX / ring.radius;
+            const dirY = ellipseY / (ring.radius * 0.35);
+            const norm = Math.sqrt(dirX * dirX + dirY * dirY);
+            
+            // Longueur et gap du trait
+            const lineLength = 30 + ring.radius * 0.15;
+            const gap = 8; // Espace entre le cercle et le début du trait
+            
+            const gapX = (dirX / norm) * gap;
+            const gapY = (dirY / norm) * gap;
+            const lineEndX = startX + (dirX / norm) * lineLength;
+            const lineEndY = startY + (dirY / norm) * lineLength * 0.5;
+            
+            // Opacité basée sur le déploiement
+            const alpha = Math.min(1, (progress - 0.1) / 0.3);
+            
+            // Clignotement si activé
+            let blinkAlpha = 1;
+            if (labelState.blinking) {
+                const blinkTime = time - labelState.blinkStart;
+                if (blinkTime < 60) { // 1 seconde de clignotement
+                    blinkAlpha = 0.3 + 0.7 * Math.abs(Math.sin(blinkTime * 0.3));
+                } else {
+                    labelState.blinking = false;
+                }
+            }
+            
+            ctx.save();
+            ctx.globalAlpha = alpha * blinkAlpha;
+            
+            // Trait (avec gap au début)
+            ctx.strokeStyle = colors.gray;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(startX + gapX, startY + gapY);
+            ctx.lineTo(lineEndX, lineEndY);
+            ctx.stroke();
+            
+            // Petit trait horizontal à la fin
+            const horizLength = 20;
+            ctx.beginPath();
+            ctx.moveTo(lineEndX, lineEndY);
+            ctx.lineTo(lineEndX + horizLength, lineEndY);
+            ctx.stroke();
+            
+            // Label texte
+            const labelColor = labelState.blinking ? colors.cyan : colors.gray;
+            ctx.fillStyle = labelColor;
+            ctx.font = '10px Arial';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(ring.label, lineEndX + horizLength + 5, lineEndY);
+            
+            ctx.restore();
+        }
+        
+        function drawGlowPoints() {
+            glowPoints.forEach((point) => {
+                const x = centerX + point.x;
+                const y = centerY + point.y;
+                const pulse = 0.5 + 0.5 * Math.sin(time * point.pulseSpeed);
+                const size = point.size * (0.8 + pulse * 0.4);
+                
+                const colorValue = colors[point.color] || point.color;
+                const glowColor = colors[point.color + 'Glow'] || 'rgba(255, 100, 100, 0.8)';
+                
+                // Outer glow
+                ctx.save();
+                ctx.globalAlpha = 0.6 * pulse;
+                const gradient = ctx.createRadialGradient(x, y, 0, x, y, size * 8);
+                gradient.addColorStop(0, glowColor);
+                gradient.addColorStop(1, 'transparent');
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.arc(x, y, size * 8, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+                
+                // Core
+                ctx.fillStyle = colorValue;
+                ctx.beginPath();
+                ctx.arc(x, y, size, 0, Math.PI * 2);
+                ctx.fill();
+            });
+        }
+        
+        function drawCircularIndicators() {
+            circularIndicators.forEach((indicator) => {
+                const x = centerX + indicator.x * 0.6;
+                const y = centerY + indicator.y;
+                const radius = 15;
+                
+                // Background circle
+                ctx.strokeStyle = colors.grayDark;
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.arc(x, y, radius, 0, Math.PI * 2);
+                ctx.stroke();
+                
+                // Progress arc
+                ctx.strokeStyle = colors.orange;
+                ctx.lineWidth = 3;
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.arc(x, y, radius, -Math.PI / 2, -Math.PI / 2 + indicator.value * Math.PI * 2);
+                ctx.stroke();
+                
+                // Label
+                ctx.fillStyle = colors.white;
+                ctx.font = '10px Arial';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(indicator.label, x, y);
+                
+                // Number above
+                if (indicator.number) {
+                    ctx.fillStyle = colors.orange;
+                    ctx.font = '9px Arial';
+                    ctx.fillText(indicator.number, x, y - 25);
+                }
+            });
+        }
+        
+        function drawDataBars() {
+            // Barres en bas à gauche
+            const startX = centerX - 400;
+            const startY = centerY + 230;
+            const barWidth = 4;
+            const gap = 2;
+            
+            dataBars.slice(0, 18).forEach((bar, i) => {
+                const x = startX + i * (barWidth + gap);
+                const height = bar.height;
+                ctx.fillStyle = bar.color === 'orange' ? colors.orange : colors.gray;
+                ctx.fillRect(x, startY - height, barWidth, height);
+            });
+            
+            // Barres en bas à droite
+            const startX2 = centerX + 280;
+            const startY2 = centerY + 200;
+            
+            dataBars.slice(0, 22).forEach((bar, i) => {
+                const x = startX2 + i * (barWidth + gap);
+                const height = bar.height * 0.7;
+                ctx.fillStyle = bar.color === 'orange' ? colors.orange : colors.grayDark;
+                ctx.fillRect(x, startY2 - height, barWidth, height);
+            });
+        }
+        
+        function drawText() {
+            // Titre HUD
+            ctx.fillStyle = colors.white;
+            ctx.font = 'bold 24px Arial';
+            ctx.textAlign = 'left';
+            ctx.fillText('HUD', 40, 50);
+            
+            ctx.fillStyle = colors.gray;
+            ctx.font = '12px Arial';
+            ctx.fillText('FUTURISTIC DESIGN', 90, 50);
+            
+            // Labels
+            ctx.fillStyle = colors.grayDark;
+            ctx.font = '9px Arial';
+            
+            ctx.fillText('DESERUNT', centerX - 280, centerY - 40);
+            ctx.fillText('MOLLIT', centerX - 280, centerY - 28);
+            ctx.fillText('DUI', centerX - 280, centerY - 16);
+            ctx.fillText('OFFICIA', centerX - 280, centerY - 4);
+            
+            ctx.textAlign = 'center';
+            ctx.fillText('CONSECTETUR', centerX + 140, centerY - 100);
+            ctx.fillText('ADIPISCING', centerX + 140, centerY - 88);
+            
+            ctx.fillText('NON PROIDENT', centerX + 50, centerY + 140);
+            
+            // Texte descriptif en bas
+            ctx.textAlign = 'left';
+            ctx.font = '8px Arial';
+            ctx.fillStyle = 'rgba(100, 120, 140, 0.6)';
+            ctx.fillText('UT LABORE ET DOLORE MAGNA ALIQUA UT ENIM AD MINIM', centerX - 400, centerY + 250);
+            ctx.fillText('VENIAM QUIS NOSTRUD EXERCITATION', centerX - 400, centerY + 262);
+            
+            ctx.fillText('LOREM IPSUM DOLOR SIT AMET CONSECTETUR ADIPISCING', centerX - 180, centerY + 250);
+            ctx.fillText('ELIT SED DO EIUSMOD TEMPOR INCIDIDUNT', centerX - 180, centerY + 262);
+        }
+        
+        function update() {
+            time++;
+            
+            // Appliquer la vélocité de rotation avec friction pour chaque anneau
+            centralRings.forEach((ring, index) => {
+                if (!isDragging || selectedRingIndex !== index) {
+                    ring.rotation += ringVelocities[index];
+                    ringVelocities[index] *= rotationFriction;
+                    
+                    // Arrêter si la vélocité est très faible
+                    if (Math.abs(ringVelocities[index]) < 0.0001) {
+                        ringVelocities[index] = 0;
+                    }
+                }
+            });
+            
+            // Animation de surélévation
+            if (isAnimating) {
+                if (isExpanded) {
+                    animationProgress -= animationSpeed;
+                    if (animationProgress <= 0) {
+                        animationProgress = 0;
+                        isAnimating = false;
+                        isExpanded = false;
+                    }
+                } else {
+                    animationProgress += animationSpeed;
+                    if (animationProgress >= 1) {
+                        animationProgress = 1;
+                        isAnimating = false;
+                        isExpanded = true;
+                    }
+                }
+            }
+        }
+        
+        function draw() {
+            ctx.clearRect(0, 0, width, height);
+            
+            drawBackground();
+            drawCentralRings();
+            drawGlowPoints();
+            drawCircularIndicators();
+            drawDataBars();
+            drawText();
+        }
+        
+        function animate() {
+            update();
+            draw();
+            requestAnimationFrame(animate);
+        }
+        
+        // Event listeners
+        window.addEventListener('resize', resize);
+        
+        // Trouver l'anneau le plus proche du point cliqué
+        function findClosestRing(x, y) {
+            const dx = x - centerX;
+            const dy = y - centerY;
+            const easedProgress = easeInOutCubic(animationProgress);
+            
+            let closestIndex = -1;
+            let closestDistance = Infinity;
+            const tolerance = 15; // tolérance en pixels
+            
+            centralRings.forEach((ring, index) => {
+                const ringY = centerY + ring.elevationOffset * easedProgress;
+                const dyFromRing = y - ringY;
+                
+                // Distance elliptique
+                const ellipseDistance = Math.sqrt((dx * dx) / (ring.radius * ring.radius) + (dyFromRing * dyFromRing) / ((ring.radius * 0.35) * (ring.radius * 0.35)));
+                
+                // On cherche les points proches du bord de l'ellipse (distance ~= 1)
+                const distanceFromEdge = Math.abs(ellipseDistance - 1) * ring.radius;
+                
+                if (distanceFromEdge < tolerance && distanceFromEdge < closestDistance) {
+                    closestDistance = distanceFromEdge;
+                    closestIndex = index;
+                }
+            });
+            
+            return closestIndex;
+        }
+        
+        // Trouver si on clique sur un label
+        function findClickedLabel(x, y) {
+            const easedProgress = easeInOutCubic(animationProgress);
+            if (easedProgress < 0.1) return -1;
+            
+            for (let i = 0; i < centralRings.length; i++) {
+                const ring = centralRings[i];
+                const ringY = centerY + ring.elevationOffset * easedProgress;
+                
+                // Position du label
+                const labelAngle = ring.rotation + Math.PI * 0.15;
+                const ellipseX = Math.cos(labelAngle) * ring.radius;
+                const ellipseY = Math.sin(labelAngle) * (ring.radius * 0.35);
+                
+                const startX = centerX + ellipseX;
+                const startY = ringY + ellipseY;
+                
+                const dirX = ellipseX / ring.radius;
+                const dirY = ellipseY / (ring.radius * 0.35);
+                const norm = Math.sqrt(dirX * dirX + dirY * dirY);
+                
+                const lineLength = 30 + ring.radius * 0.15;
+                const lineEndX = startX + (dirX / norm) * lineLength;
+                const lineEndY = startY + (dirY / norm) * lineLength * 0.5;
+                
+                // Zone du label
+                const labelX = lineEndX + 25;
+                const labelY = lineEndY;
+                const labelWidth = ring.label.length * 7;
+                const labelHeight = 16;
+                
+                if (x >= labelX - 5 && x <= labelX + labelWidth + 5 &&
+                    y >= labelY - labelHeight/2 && y <= labelY + labelHeight/2) {
+                    return i;
+                }
+            }
+            return -1;
+        }
+        
+        // Vérifier si le pointer est dans la zone des cercles
+        function isPointerInRingsArea(x, y) {
+            const dx = x - centerX;
+            const dy = y - centerY;
+            const maxRadius = 240;
+            const normalizedDist = Math.sqrt((dx * dx) / (maxRadius * maxRadius) + (dy * dy) / ((maxRadius * 0.35) * (maxRadius * 0.35)));
+            return normalizedDist <= 1.3;
+        }
+        
+        // Obtenir la position du pointer (mouse ou touch)
+        function getPointerPosition(e) {
+            if (e.touches && e.touches.length > 0) {
+                return { x: e.touches[0].clientX, y: e.touches[0].clientY };
+            }
+            return { x: e.clientX, y: e.clientY };
+        }
+        
+        // Démarrer le drag
+        function handlePointerDown(e) {
+            const pos = getPointerPosition(e);
+            
+            // Vérifier d'abord si on clique sur un label
+            const labelIndex = findClickedLabel(pos.x, pos.y);
+            if (labelIndex !== -1) {
+                labelStates[labelIndex].blinking = true;
+                labelStates[labelIndex].blinkStart = time;
+                e.preventDefault();
+                return;
+            }
+            
+            const ringIndex = findClosestRing(pos.x, pos.y);
+            
+            if (ringIndex !== -1) {
+                selectedRingIndex = ringIndex;
+                isDragging = true;
+                lastPointerX = pos.x;
+                dragStartX = pos.x;
+                hasMoved = false;
+                ringVelocities[ringIndex] = 0;
+                e.preventDefault();
+            } else if (isPointerInRingsArea(pos.x, pos.y)) {
+                // Clic dans la zone mais pas sur un anneau spécifique
+                dragStartX = pos.x;
+                hasMoved = false;
+                selectedRingIndex = -1;
+            }
+        }
+        
+        // Pendant le drag
+        function handlePointerMove(e) {
+            if (!isDragging || selectedRingIndex === -1) return;
+            
+            const pos = getPointerPosition(e);
+            const deltaX = pos.x - lastPointerX;
+            
+            // Vérifier si on a bougé assez pour considérer comme un drag
+            if (Math.abs(pos.x - dragStartX) > dragThreshold) {
+                hasMoved = true;
+            }
+            
+            // Appliquer la rotation INVERSÉE à l'anneau sélectionné
+            centralRings[selectedRingIndex].rotation -= deltaX * rotationSensitivity;
+            ringVelocities[selectedRingIndex] = -deltaX * rotationSensitivity;
+            
+            lastPointerX = pos.x;
+            e.preventDefault();
+        }
+        
+        // Fin du drag
+        function handlePointerUp(e) {
+            const pos = e.changedTouches ? 
+                { x: e.changedTouches[0].clientX, y: e.changedTouches[0].clientY } : 
+                { x: e.clientX, y: e.clientY };
+            
+            // Si pas de mouvement significatif = clic simple = déclencher animation
+            if (!hasMoved && isPointerInRingsArea(pos.x, pos.y) && findClickedLabel(pos.x, pos.y) === -1) {
+                if (!isAnimating) {
+                    isAnimating = true;
+                }
+            }
+            
+            isDragging = false;
+            selectedRingIndex = -1;
+        }
+        
+        // Mouse events
+        canvas.addEventListener('mousedown', handlePointerDown);
+        canvas.addEventListener('mousemove', handlePointerMove);
+        canvas.addEventListener('mouseup', handlePointerUp);
+        canvas.addEventListener('mouseleave', () => {
+            isDragging = false;
+            selectedRingIndex = -1;
+        });
+        
+        // Touch events
+        canvas.addEventListener('touchstart', handlePointerDown, { passive: false });
+        canvas.addEventListener('touchmove', handlePointerMove, { passive: false });
+        canvas.addEventListener('touchend', handlePointerUp, { passive: false });
+        canvas.addEventListener('touchcancel', () => {
+            isDragging = false;
+            selectedRingIndex = -1;
+        });
+        
+        // Initialisation
+        resize();
+        animate();
+    </script>
+</body>
+</html>
